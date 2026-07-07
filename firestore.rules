@@ -1,0 +1,51 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && request.auth.token.email == "agenticexpert17@gmail.com";
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // ---- users collection: lightweight profile docs, one per signed-in user ----
+    match /users/{uid} {
+      // A user can read/write only their own profile; superadmin can read all
+      // (needed to populate the "Viewing: All Users" dropdown)
+      allow read: if isOwner(uid) || isSuperAdmin();
+      allow create, update: if isOwner(uid);
+      allow delete: if false;
+    }
+
+    // ---- tasks collection ----
+    match /tasks/{taskId} {
+      // Read: owner of the task, or superadmin (sees everyone's tasks)
+      allow read: if isOwner(resource.data.ownerUid) || isSuperAdmin();
+
+      // Create: user may only create tasks for themself, with valid required fields
+      allow create: if isSignedIn()
+                    && request.resource.data.ownerUid == request.auth.uid
+                    && request.resource.data.title is string
+                    && request.resource.data.title.size() > 0
+                    && request.resource.data.priority in ["High", "Medium", "Low"]
+                    && request.resource.data.completed == false;
+
+      // Update:
+      //  - Owner may update their own task, but cannot reassign ownerUid to someone else
+      //  - Superadmin may update ANY task (e.g. to change priority), also may not reassign ownerUid
+      allow update: if (isOwner(resource.data.ownerUid) || isSuperAdmin())
+                    && request.resource.data.ownerUid == resource.data.ownerUid
+                    && (!("priority" in request.resource.data) || request.resource.data.priority in ["High", "Medium", "Low"]);
+
+      // Delete: owner or superadmin
+      allow delete: if isOwner(resource.data.ownerUid) || isSuperAdmin();
+    }
+  }
+}
